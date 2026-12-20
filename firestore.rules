@@ -46,7 +46,7 @@ service cloud.firestore {
         || (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['subsCount','updatedAt']))
         || (signedIn() && resource.data.ownerId == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['name','handle','desc','image','ytChannelId','ownerId','subsCount','membershipOn','membershipName','stickers','isMain','updatedAt']));
+               .hasOnly(['name','handle','desc','image','banner','ytChannelId','ownerId','subsCount','membershipOn','membershipName','stickers','isMain','standalone','updatedAt']));
       // The channel owner can delete their own channel permanently;
       // the support team can delete any channel.
       allow delete: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
