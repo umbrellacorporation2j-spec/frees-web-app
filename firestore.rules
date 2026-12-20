@@ -1,0 +1,159 @@
+rules_version = '2';
+// FREES platform rules - project frees-app-526e9
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function self(uid) { return signedIn() && request.auth.uid == uid; }
+    function isAdmin() {
+      return signedIn()
+        && (exists(/databases/$(database)/documents/supervisors/$(request.auth.uid))
+            || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+    function freesBanned() {
+      return exists(/databases/$(database)/documents/freesUsers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/freesUsers/$(request.auth.uid)).data.get('banned', false) == true;
+    }
+
+    // supervisors (support team): create a document named with the account UID
+    // inside the supervisors collection. Any account added here becomes support,
+    // whatever sign-in method it uses.
+    match /supervisors/{uid} {
+      allow get: if self(uid);
+      allow list, write: if false;
+    }
+    // Legacy collection, kept as a fallback.
+    match /admins/{uid} {
+      allow get: if self(uid);
+      allow list, write: if false;
+    }
+
+    match /freesUsers/{uid} {
+      allow read: if self(uid) || isAdmin();
+      allow create: if self(uid) && request.resource.data.get('banned', false) == false;
+      allow update: if isAdmin()
+        || (self(uid) && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name','email','approvedEmail','twoStep','twoStepPendingEmail','hasPassword','subs','likes','favs','history','updatedAt']));
+      allow delete: if isAdmin();
+    }
+
+    match /freesChannels/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.get('verified', false) == false
+        && request.resource.data.get('strikes', 0) == 0
+        && !freesBanned();
+      allow update: if isAdmin()
+        || (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['subsCount','updatedAt']))
+        || (signedIn() && resource.data.ownerId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['name','handle','desc','image','ytChannelId','ownerId','subsCount','membershipOn','membershipName','stickers','isMain','updatedAt']));
+      // The channel owner can delete their own channel permanently;
+      // the support team can delete any channel.
+      allow delete: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
+    }
+
+    match /freesVideos/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid && !freesBanned();
+      allow update: if isAdmin()
+        || (signedIn() && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['views','viewsByDay','likeCount','commentCount','ytSynced','updatedAt']))
+        || (signedIn() && resource.data.ownerId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['title','desc','url','ytId','thumb','type','channelName','channelImage','byName','ownerId','channelId','views','viewsByDay','likeCount','commentCount','updatedAt']));
+      allow delete: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
+
+      match /comments/{cid} {
+        allow read: if signedIn();
+        allow create: if signedIn() && (request.resource.data.uid == request.auth.uid || request.resource.data.get('imported', false) == true)
+          && request.resource.data.text is string && request.resource.data.text.size() <= 500;
+        allow delete: if isAdmin() || (signedIn() && (resource.data.uid == request.auth.uid
+          || get(/databases/$(database)/documents/freesVideos/$(id)).data.ownerId == request.auth.uid));
+        allow update: if false;
+      }
+    }
+
+    // Channel verification requests: support team only.
+    match /freesVerify/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    // YouTube channel import alerts: support team only.
+    match /freesAlerts/{id} {
+      allow read, update, delete: if isAdmin();
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.type == 'yt-import'
+        && request.resource.data.read == false;
+    }
+
+    // Two-step verification codes via the Trigger Email extension.
+    match /mail/{id} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.to is string
+        && (request.resource.data.to == request.auth.token.email
+            || (exists(/databases/$(database)/documents/freesUsers/$(request.auth.uid))
+                && (request.resource.data.to == get(/databases/$(database)/documents/freesUsers/$(request.auth.uid)).data.get('approvedEmail', '')
+                    || request.resource.data.to == get(/databases/$(database)/documents/freesUsers/$(request.auth.uid)).data.get('twoStepPendingEmail', ''))))
+        && request.resource.data.message.subject == 'FREES verification code'
+        && request.resource.data.message.text is string
+        && request.resource.data.message.text.size() <= 1000;
+      allow read, update, delete: if false;
+    }
+
+    // Support chat: each user has one thread; the local assistant replies
+    // are written by the user's own client, support replies by the team.
+    match /freesSupport/{uid} {
+      allow read: if self(uid) || isAdmin();
+      allow create, update: if self(uid) || isAdmin();
+      allow delete: if isAdmin();
+
+      match /messages/{mid} {
+        allow read: if self(uid) || isAdmin();
+        allow create: if (self(uid) && (request.resource.data.sender == 'user' || request.resource.data.sender == 'bot')
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 1000)
+          || (isAdmin() && request.resource.data.sender == 'support'
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 1000);
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // Channel memberships: viewers join a channel membership and get
+    // the green star and the channel stickers in comments.
+    match /freesMemberships/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow update: if false;
+    }
+
+    // One-message bug reports and suggestions for the support team.
+    match /freesSuggestions/{id} {
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && (request.resource.data.type == 'bug' || request.resource.data.type == 'idea')
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 1000
+        && request.resource.data.read == false;
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /feedback/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['type','message','email','createdAt'])
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 1000
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 120;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+  }
+}
