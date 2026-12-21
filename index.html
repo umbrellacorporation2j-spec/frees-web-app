@@ -726,7 +726,7 @@ const TG=[
 
 /* ---------- الحالة ---------- */
 let vidChanId=null,chanSort='new';let auth=null,db=null,user=null,view='home',query='',homeChip='all',chanTab='videos',curChan=null,curVideo=null,authBusy=false,authCancelled=false,gateTimer=null,acctTimer=null,pendingCode=null,cmVid=null,vType='video',chEdit=null,chImport=null,vidEdit=null;
-let channels=[],videos=[],isSupport=false,verifyRequests=[],bannedUsers=[],supportAlerts=[],alertsSeen=false,adminChan=null,badgeType='blue',dataStarted=false,pendingDeep=null,profile={name:'',approvedEmail:'',twoStep:false,hasPassword:false,subs:[],likes:[],favs:[]};
+let channels=[],videos=[],isSupport=false,standaloneFix=new Set(),bannerFix=new Set(),verifyRequests=[],bannedUsers=[],supportAlerts=[],alertsSeen=false,adminChan=null,badgeType='blue',dataStarted=false,pendingDeep=null,profile={name:'',approvedEmail:'',twoStep:false,hasPassword:false,subs:[],likes:[],favs:[]};
 const VIEWED=new Set();try{(JSON.parse(localStorage.getItem('spot2.viewed')||'[]')).forEach(x=>VIEWED.add(x))}catch(e){}
 const BADGES={gold:'توثيق ذهبي',blue:'توثيق أزرق',red:'توثيق أحمر',white:'توثيق أبيض'};
 function badgeHtml(ch){if(!ch||!ch.verified)return '';const t=BADGES[ch.badge]?ch.badge:'blue';
@@ -785,7 +785,20 @@ if(u.startsWith('//'))u='https:'+u;
 const m=u.match(/\/ggpht\/(.+)$/);
 if(m)return 'https://yt3.googleusercontent.com/'+m[1].replace(/=s\d+.*$/,'=s400-c-k-c0x00ffffff-no-rj');
 return u.replace(/=s\d+(-c)?(-k)?(-c0x[0-9a-f]+)?(-no-rj)?$/,'=s400-c-k-c0x00ffffff-no-rj')}
-async function ytChannelInfo(input){const p=parseYTChannelInput(input);if(!p.handle&&!p.id)return null;
+function bannerImg(u){u=String(u||'').trim();if(!u)return '';
+if(u.startsWith('//'))u='https:'+u;
+const m=u.match(/\/ggpht\/(.+)$/);
+if(m)u='https://yt3.googleusercontent.com/'+m[1];
+u=u.replace('yt3.ggpht.com/','yt3.googleusercontent.com/');
+return u.replace(/=s\d+.*$/,'=w1280-fcrop64=1,00000000ffffffff-k-c0xffffffff-no-nd-rj')}
+async function ytBanner(cid){if(!cid)return '';
+for(const host of['https://pipedapi.kavin.rocks','https://pipedapi.adminforge.de','https://pipedapi-libre.kavin.rocks']){
+try{const j=await fetchJSON(host+'/channel/'+cid,9000);if(j&&j.bannerUrl)return bannerImg(j.bannerUrl)}catch(e){}}
+for(const host of['https://inv.nadeko.net','https://invidious.nerdvpn.de','https://invidious.jing.rocks']){
+try{const j=await fetchJSON(host+'/api/v1/channels/'+cid,9000);
+const b=j&&j.authorBanners;if(b&&b.length)return bannerImg(b[b.length-1].url)}catch(e){}}
+return ''}
+async function ytChannelInfoRaw(input){const p=parseYTChannelInput(input);if(!p.handle&&!p.id)return null;
 const tries=[];
 if(p.handle)tries.push('https://yt.lemnoslife.com/noKey/channels?handle='+encodeURIComponent(p.handle));
 if(p.id)tries.push('https://yt.lemnoslife.com/noKey/channels?id='+encodeURIComponent(p.id));
@@ -795,25 +808,29 @@ return{ytChannelId:it.id||p.id||'',name:sn.title||'',desc:sn.description||'',han
 for(const host of['https://pipedapi.kavin.rocks','https://pipedapi.adminforge.de','https://pipedapi-libre.kavin.rocks']){
 try{
 if(p.id){const j=await fetchJSON(host+'/channel/'+p.id,9000);
-if(j&&j.name)return{ytChannelId:p.id,name:j.name,desc:j.description||'',handle:p.handle||'',image:directImg(j.avatarUrl),banner:directImg(j.bannerUrl||'')}}
+if(j&&j.name)return{ytChannelId:p.id,name:j.name,desc:j.description||'',handle:p.handle||'',image:directImg(j.avatarUrl),banner:bannerImg(j.bannerUrl||'')}}
 if(p.handle){const j=await fetchJSON(host+'/search?q='+encodeURIComponent(p.handle)+'&filter=channels',9000);
 const it=j&&j.items&&j.items[0];
 if(it&&it.url){const cid=it.url.split('/').pop();
 const c=await fetchJSON(host+'/channel/'+cid,9000).catch(()=>null);
 return{ytChannelId:cid,name:(c&&c.name)||it.name||'',desc:(c&&c.description)||it.description||'',
-handle:p.handle,image:directImg((c&&c.avatarUrl)||it.thumbnail)}}}}
+handle:p.handle,image:directImg((c&&c.avatarUrl)||it.thumbnail),banner:bannerImg(c&&c.bannerUrl||'')}}}}
 catch(e){}}
 for(const host of['https://inv.nadeko.net','https://invidious.nerdvpn.de','https://invidious.jing.rocks']){
 try{
 if(p.id){const j=await fetchJSON(host+'/api/v1/channels/'+p.id,9000);
 if(j&&j.author)return{ytChannelId:p.id,name:j.author,desc:j.description||'',handle:p.handle||'',
-image:directImg(j.authorThumbnails&&j.authorThumbnails.length?j.authorThumbnails[j.authorThumbnails.length-1].url:'')}}
+image:directImg(j.authorThumbnails&&j.authorThumbnails.length?j.authorThumbnails[j.authorThumbnails.length-1].url:''),
+banner:bannerImg(j.authorBanners&&j.authorBanners.length?j.authorBanners[j.authorBanners.length-1].url:'')}}
 if(p.handle){const j=await fetchJSON(host+'/api/v1/search?q='+encodeURIComponent(p.handle)+'&type=channel',9000);
 const it=Array.isArray(j)&&j[0];
 if(it&&it.authorId)return{ytChannelId:it.authorId,name:it.author||'',desc:it.description||'',handle:p.handle,
 image:directImg(it.authorThumbnails&&it.authorThumbnails.length?it.authorThumbnails[it.authorThumbnails.length-1].url:'')}}}
 catch(e){}}
 return{ytChannelId:p.id||'',name:'',desc:'',handle:p.handle||'',image:'',partial:true}}
+async function ytChannelInfo(input){const info=await ytChannelInfoRaw(input);
+if(info&&info.ytChannelId&&!info.banner){try{info.banner=await ytBanner(info.ytChannelId)}catch(e){}}
+return info}
 async function importYTComments(vDocId,ytVid,ch){
 if(!FB||!ytVid)return;
 let likes=0,views=0,comments=null;
@@ -847,37 +864,40 @@ imported:true,createdAt:firebase.firestore.FieldValue.serverTimestamp()})}
 }catch(e){}}
 async function importYTChannelVideos(ch,ytChannelId){if(!ytChannelId)return 0;
 const mine=new Set(videos.filter(v=>v.channelId===ch.id).map(v=>v.ytId));
-let list=[];
-for(const host of['https://pipedapi.kavin.rocks','https://pipedapi.adminforge.de','https://pipedapi-libre.kavin.rocks']){
-try{const j=await fetchJSON(host+'/channel/'+ytChannelId,10000);
-const rs=(j&&j.relatedStreams)||[];
-if(rs.length){list=rs.map(it=>({vid:ytId('https://youtube.com'+(it.url||'')),title:it.title||'',
-short:!!(it.isShort||(it.duration>0&&it.duration<=60))})).filter(x=>x.vid);break}}catch(e){}}
-if(list.length<10){
+const list=[];const add=(vid,title,short)=>{if(vid&&!list.some(x=>x.vid===vid))list.push({vid,title:title||'',short:!!short})};
+/* نفس طريقة سبوت القوية: RSS يوتيوب عبر وسيطين، ١٥ فيديو */
 const feed='https://www.youtube.com/feeds/videos.xml?channel_id='+encodeURIComponent(ytChannelId);
+for(const px of[u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),
+u=>'https://corsproxy.io/?'+encodeURIComponent(u)]){
+try{const r=await fetch(px(feed));if(!r.ok)continue;
+const x=new DOMParser().parseFromString(await r.text(),'text/xml');
+const es=[...x.getElementsByTagName('entry')];
+es.slice(0,15).forEach(e=>add((e.getElementsByTagNameNS('*','videoId')[0]||e.getElementsByTagName('yt:videoId')[0]||{}).textContent,
+(e.getElementsByTagName('title')[0]||{}).textContent||'',false));
+if(list.length)break}catch(e){}}
+if(list.filter(x=>!x.short).length<15)
 try{const j=await fetchJSON('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(feed),12000);
-if(j&&j.status==='ok'&&Array.isArray(j.items))
-for(const it of j.items){const vid=ytId(it.link||'');
-if(vid&&!list.some(x=>x.vid===vid))list.push({vid,title:it.title||'',short:false})}}catch(e){}}
-if(!list.some(x=>x.short))
+if(j&&j.status==='ok'&&Array.isArray(j.items))j.items.forEach(it=>add(ytId(it.link||''),it.title,false))}catch(e){}
+for(const host of['https://pipedapi.kavin.rocks','https://pipedapi.adminforge.de','https://pipedapi-libre.kavin.rocks']){
+if(list.filter(x=>!x.short).length>=15&&list.filter(x=>x.short).length>=15)break;
+try{const j=await fetchJSON(host+'/channel/'+ytChannelId,10000);
+((j&&j.relatedStreams)||[]).forEach(it=>add(ytId('https://youtube.com'+(it.url||'')),it.title,
+!!(it.isShort||(it.duration>0&&it.duration<=60))))}catch(e){}}
 for(const host of['https://inv.nadeko.net','https://invidious.nerdvpn.de','https://invidious.jing.rocks']){
+if(list.filter(x=>x.short).length>=15)break;
 try{const j=await fetchJSON(host+'/api/v1/channels/'+ytChannelId+'/shorts',10000);
-const sh=(j&&j.videos)||[];
-for(const it of sh)if(it.videoId&&!list.some(x=>x.vid===it.videoId))
-list.push({vid:it.videoId,title:it.title||'',short:true});
-if(sh.length)break}catch(e){}}
+((j&&j.videos)||[]).forEach(it=>add(it.videoId,it.title,true))}catch(e){}}
 const vids=list.filter(x=>!x.short).slice(0,15),shorts=list.filter(x=>x.short).slice(0,15);
-let n=0;const jobs=[];
-for(const e of [...vids,...shorts]){
-if(mine.has(e.vid))continue;
+const fresh=[...vids,...shorts].filter(e=>!mine.has(e.vid));
+const saved=await Promise.all(fresh.map(async e=>{
 const docId=await saveVideoDoc({ownerId:user.uid,channelId:ch.id,channelName:ch.name,
 channelImage:ch.image||'',type:e.short?'short':'video',title:e.title.slice(0,140),desc:'',
 url:e.short?'https://www.youtube.com/shorts/'+e.vid:'https://www.youtube.com/watch?v='+e.vid,
 ytId:e.vid,thumb:ytThumb(e.vid),views:0,likeCount:0,commentCount:0,
 byName:user.displayName||user.email||''});
-mine.add(e.vid);n++;jobs.push(importYTComments(docId,e.vid,ch))}
-Promise.allSettled(jobs);
-return n}
+return{docId,vid:e.vid}}));
+Promise.allSettled(saved.map(x=>importYTComments(x.docId,x.vid,ch)));
+return saved.length}
 /* ---------- التنقّل والقائمة ---------- */
 const NAV=[['home','الرئيسية','home'],['shorts','Shorts','bolt'],['channels','القنوات','tv'],['subs','الاشتراكات','users'],['favorites','المفضلة','star'],['account','حسابي','user'],['settings','الإعدادات','gear']];
 function buildDrawer(){$('#drawer').innerHTML='<div class="dr-head"><img src="'+document.querySelector('.brand img').src+'" alt=""><div><b>فريس</b><em>FREES</em><small id="drUser">زائر</small></div><button type="button" class="xbtn" id="drClose" aria-label="إغلاق">'+ic('close')+'</button></div><div class="dr-label">المشاهدة</div><nav class="dr-nav" id="drNav"></nav><div class="dr-label">الحساب</div><nav class="dr-nav" id="drAcc"></nav><div class="dr-foot">FREES · منصة فريس</div>';
@@ -982,7 +1002,7 @@ h='<div class="banner" style="background-image:url('+esc(c.banner||c.image||'')+
 +'<button class="btn ghost" style="width:100%;margin-top:10px" onclick="openChannel(true,\'manual\',false,\''+c.id+'\')">'+ic('users')+' المنتدى (العضوية والملصقات)</button>':'')
 +channelActionsHtml(c)
 +(()=>{const sib=channels.filter(x=>x.ownerId===c.ownerId&&!x.standalone);
-if(c.standalone||sib.length<2||sib.length>MAX_CHANNELS)return '';
+if(c.standalone||sib.length<2||channels.filter(x=>x.ownerId===c.ownerId).length>MAX_CHANNELS)return '';
 if(user&&c.ownerId===user.uid&&isSupport)return '';
 const main=sib.find(x=>x.isMain)||sib[0];
 return '<div style="margin-top:16px"><b>القنوات التابعة لـ '+esc(main.name)+'</b>'
@@ -1757,6 +1777,8 @@ function startData(){if(dataStarted||!FB)return;dataStarted=true;
 db.collection('freesChannels').orderBy('createdAt','desc').limit(300).onSnapshot(s=>{
 const fresh=s.docs.map(d=>({id:d.id,...d.data(),createdAt:tsOf(d.data().createdAt)}));
 channels=fresh.map(f=>{const old=channels.find(c=>c.id===f.id);return old?Object.assign(old,f):f});
+if(user&&isSupport)for(const c of channels)if(c.ownerId===user.uid&&!c.standalone&&!standaloneFix.has(c.id)){standaloneFix.add(c.id);c.standalone=true;db.collection('freesChannels').doc(c.id).update({standalone:true}).catch(()=>{})}
+if(user)for(const c of channels)if(c.ownerId===user.uid&&c.ytChannelId&&!c.banner&&!bannerFix.has(c.id)){bannerFix.add(c.id);ytBanner(c.ytChannelId).then(b=>{if(b){c.banner=b;db.collection('freesChannels').doc(c.id).update({banner:b}).catch(()=>{})}}).catch(()=>{})}
 if(user){scheduleBuild();maybeOpenDeep();liveRefresh()}updateNav()},e=>console.error(e));
 db.collection('freesVideos').orderBy('createdAt','desc').limit(400).onSnapshot(s=>{
 const fresh=s.docs.map(d=>({id:d.id,...d.data(),createdAt:tsOf(d.data().createdAt)}));
